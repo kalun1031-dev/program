@@ -18,6 +18,10 @@ _last_receive_time = 0
 _reconnect_thread: Optional[threading.Thread] = None
 _exit_flag = False
 
+Motor_CLK = [0, 0, 0, 0]
+Reached_Flag = False
+_receive_buffer = bytearray()
+
 
 def init_serial(retry=3):
     """初始化ZDT电机串口"""
@@ -327,15 +331,135 @@ def read_response(timeout=0.1):
         return None
 
 
+def Emm_V5_En_Control(AxisNo, State, Sync):
+    """电机使能控制"""
+    if not is_connected():
+        return False
+
+    try:
+        with ser_lock:
+            buf = bytearray([0xAA, 0x55, 0x03, 0x01, AxisNo, State])
+
+            crc = 0
+            for b in buf:
+                crc += b
+            buf.append(crc & 0xFF)
+
+            se.write(buf)  # type: ignore
+            if Sync:
+                time.sleep(0.003)
+            return True
+    except Exception as e:
+        print(f"ZDT使能控制错误: {e}")
+        return False
+
+
+def Emm_V5_Read_Sys_Params(AxisNo, Param):
+    """读取系统参数"""
+    if not is_connected():
+        return False
+
+    param_map = {
+        'S_CLK': 0x01,
+        'S_STA': 0x02,
+        'S_ERR': 0x03,
+    }
+    param_code = param_map.get(Param, 0x01)
+
+    try:
+        with ser_lock:
+            buf = bytearray([0xAA, 0x55, 0x03, 0x07, AxisNo, param_code])
+
+            crc = 0
+            for b in buf:
+                crc += b
+            buf.append(crc & 0xFF)
+
+            se.write(buf)  # type: ignore
+            time.sleep(0.003)
+            return True
+    except Exception as e:
+        print(f"ZDT读取参数错误: {e}")
+        return False
+
+
+def set_reached_flag(value: int):
+    """设置到位标志"""
+    global Reached_Flag
+    with flag_lock:
+        Reached_Flag = bool(value)
+
+
+def Receive():
+    """接收并处理ZDT电机返回数据"""
+    global _receive_buffer, Motor_CLK, Reached_Flag
+
+    if not is_connected():
+        return
+
+    try:
+        with ser_lock:
+            if se.in_waiting > 0:  # type: ignore
+                data = se.read(se.in_waiting)  # type: ignore
+                if data:
+                    _last_receive_time = time.time()
+                    _receive_buffer.extend(data)
+
+        # 解析缓冲区中的数据包
+        while len(_receive_buffer) >= 1:
+            # 查找帧头 0xAA 0x55
+            if len(_receive_buffer) < 2:
+                break
+            if _receive_buffer[0] != 0xAA or _receive_buffer[1] != 0x55:
+                _receive_buffer.pop(0)
+                continue
+
+            if len(_receive_buffer) < 3:
+                break
+            data_len = _receive_buffer[2]
+            total_len = 3 + data_len + 1  # header(2) + len(1) + data + crc(1)
+
+            if len(_receive_buffer) < total_len:
+                break
+
+            packet = _receive_buffer[:total_len]
+            _receive_buffer = _receive_buffer[total_len:]
+
+            # 校验CRC
+            crc = 0
+            for b in packet[:-1]:
+                crc += b
+            if (crc & 0xFF) != packet[-1]:
+                continue  # CRC错误，丢弃
+
+            cmd = packet[3]
+
+            # 处理读取系统参数响应 (0x07)
+            if cmd == 0x07 and data_len >= 5:
+                axis = packet[4]
+                param = packet[5]
+                if param == 0x01 and data_len >= 9:  # S_CLK
+                    clk = packet[6] | (packet[7] << 8) | (packet[8] << 16) | (packet[9] << 24)
+                    if 0 <= axis - 1 < 4:
+                        Motor_CLK[axis - 1] = clk
+
+            # 处理到位通知
+            if cmd == 0x06 and data_len >= 4:
+                Reached_Flag = True
+
+    except Exception as e:
+        print(f"ZDT接收错误: {e}")
+
+
 def send_command(cmd_bytes):
     """发送命令并等待响应"""
     if not is_connected():
         return None
-    
+
     try:
         with ser_lock:
             se.write(cmd_bytes)  # type: ignore
-        
+
         time.sleep(0.05)
         return read_response()
     except Exception as e:

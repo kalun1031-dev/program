@@ -52,6 +52,8 @@ class TaskProcessor:
         self.prev_zdt_receive_time = 0.0  # 上次ZDT数据接收的时间
         self.prev_message_update_time = 0.0  # 上次消息更新的时间
         self.prev_pid_task_time = 0.0  # 上次PID任务执行的时间
+        self.prev_status_update_time = 0.0  # 上次状态更新时间
+        self.prev_health_check_time = 0.0  # 上次健康检查时间
 
         # 资源管理
         self._resources_allocated = []
@@ -65,13 +67,19 @@ class TaskProcessor:
             time.sleep(0.001)
             curr_time = time.time()
 
-            # 每5秒更新一次系统状态
-            if int(curr_time) % 5 == 0:
+            # 每5秒更新一次系统状态（使用时间戳防重复触发）
+            if curr_time - self.prev_status_update_time >= 5.0:
                 self.PRE.update_system_status(f"运行中 - {time.strftime('%H:%M:%S')}")
+                self.prev_status_update_time = curr_time
 
             if curr_time - self.prev_stm32_receive_time >= 0.01: # 0.01秒周期
                 self.stm32.Data_Receive()
                 self.prev_stm32_receive_time = curr_time
+
+                # 每5秒检查一次 STM32 通信健康状态
+                if curr_time - self.prev_health_check_time >= 5.0:
+                    self.stm32.check_health(timeout_threshold=5.0)
+                    self.prev_health_check_time = curr_time
 
             if curr_time - self.prev_zdt_receive_time >= 0.01: # 0.01秒周期
                 ZDT.Receive()

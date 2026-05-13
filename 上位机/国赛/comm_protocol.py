@@ -23,6 +23,18 @@ class CommStatus:
     STATUS_COMM_ERROR = 0x03
     STATUS_BUSY = 0x04
 
+# 预定义所有有效命令以实现 O(1) 查找
+_VALID_COMMANDS = frozenset({
+    CommandType.CMD_SERVO_MOVE,
+    CommandType.CMD_CIRCLE_CENTER,
+    CommandType.CMD_POS_CALI,
+    CommandType.CMD_CLEAR_GYRO,
+    CommandType.CMD_MOVE_ABS,
+    CommandType.CMD_MOVE_REL,
+    CommandType.CMD_ROTATE,
+    CommandType.CMD_LED,
+})
+
 def validate_packet(data: bytes) -> bool:
     if len(data) != PACKET_LENGTH:
         return False
@@ -30,19 +42,8 @@ def validate_packet(data: bytes) -> bool:
         return False
     if data[-1] != PACKET_TAIL:
         return False
-    
-    cmd = data[1]
-    valid_cmds = [
-        CommandType.CMD_SERVO_MOVE,
-        CommandType.CMD_CIRCLE_CENTER,
-        CommandType.CMD_POS_CALI,
-        CommandType.CMD_CLEAR_GYRO,
-        CommandType.CMD_MOVE_ABS,
-        CommandType.CMD_MOVE_REL,
-        CommandType.CMD_ROTATE,
-        CommandType.CMD_LED,
-    ]
-    return cmd in valid_cmds
+
+    return data[1] in _VALID_COMMANDS
 
 def pack_servo(addr: int, angle: float) -> bytes:
     cmd = bytearray(PACKET_LENGTH)
@@ -171,7 +172,7 @@ CAR_REACHED = bytes([0x39, 0xFF, 0xFF, 0x39])
 ROTATE_REACHED = bytes([0x40, 0xFF, 0xFF, 0x40])
 
 def is_car_reached(data: bytes) -> bool:
-    return len(data) >= 4 and data[0:4] == CAR_REACHED
+    return data == CAR_REACHED
 
 def is_rotate_reached(data: bytes) -> bool:
-    return len(data) >= 4 and data[0:4] == ROTATE_REACHED
+    return data == ROTATE_REACHED

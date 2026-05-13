@@ -1,3 +1,4 @@
+import os
 import sys
 from typing import Dict, Tuple
 
@@ -45,7 +46,7 @@ class CommunicationConfig:
         },
         'jetson': {
             'bluetooth': '/dev/rfcomm0',
-            'zdt': '/dev/ttyTHS0',
+            'zdt': '/dev/ttyTHS1',  # Jetson Nano 用户可用UART (引脚8/10)
         },
     }
     
@@ -69,15 +70,44 @@ class CommunicationConfig:
     
     @staticmethod
     def get_bluetooth_port() -> str:
-        """获取蓝牙串口端口"""
+        """获取蓝牙串口端口，自动检测可用端口"""
         platform = CommunicationConfig.detect_platform()
-        return CommunicationConfig.PLATFORM_PORTS[platform]['bluetooth']
-    
+        return CommunicationConfig._resolve_port(
+            CommunicationConfig.PLATFORM_PORTS[platform]['bluetooth'],
+            platform
+        )
+
     @staticmethod
     def get_zdt_port() -> str:
-        """获取ZDT电机串口端口"""
+        """获取ZDT电机串口端口，自动检测可用端口"""
         platform = CommunicationConfig.detect_platform()
-        return CommunicationConfig.PLATFORM_PORTS[platform]['zdt']
+        return CommunicationConfig._resolve_port(
+            CommunicationConfig.PLATFORM_PORTS[platform]['zdt'],
+            platform
+        )
+
+    @staticmethod
+    def _resolve_port(default_port: str, platform: str) -> str:
+        """自动检测可用串口，支持 Jetson Nano 多端口回退"""
+        if platform != 'jetson':
+            return default_port
+
+        candidates = [default_port]
+        if default_port == '/dev/ttyTHS1':
+            candidates += ['/dev/ttyTHS0', '/dev/ttyUSB0', '/dev/ttyUSB1']
+        elif default_port == '/dev/ttyTHS0':
+            candidates += ['/dev/ttyTHS1', '/dev/ttyUSB0', '/dev/ttyUSB1']
+        else:
+            candidates += ['/dev/ttyTHS1', '/dev/ttyTHS0', '/dev/ttyUSB0', '/dev/ttyUSB1']
+
+        for port in candidates:
+            if os.path.exists(port):
+                if port != default_port:
+                    print(f"端口 {default_port} 不可用，自动切换到 {port}")
+                return port
+
+        print(f"警告: 未找到可用串口，使用默认端口 {default_port}")
+        return default_port
     
     @staticmethod
     def get_bluetooth_params() -> Dict:

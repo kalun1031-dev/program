@@ -54,7 +54,7 @@ def get_serial_port():
     elif platform == 1:  # Linux
         return '/dev/ttyUSB0'
     elif platform == 2:  # Jetson Nano
-        return '/dev/ttyTHS0'
+        return '/dev/ttyTHS1'  # Jetson Nano 用户可用UART (引脚8/10), THS0为调试串口
     else:
         return '/dev/ttyUSB0'
 

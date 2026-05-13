@@ -182,51 +182,39 @@ class STM32Controller:
                 if self.stm32:
                     with self.lock:
                         available = self.stm32.in_waiting
-                    if available:
-                        with self.lock:
+                        if available:
                             data = self.stm32.read(available)
 
             if data:
                 self.last_receive_time = time.time()
-                hex_data = ' '.join(f'{byte:02X}' for byte in data)
-                print(f"Received stm32 data (HEX): {hex_data}")
                 self.buffer += data
 
             self._process_buffer()
 
+        except (serial.SerialException, OSError) as e:
+            print(f"串口通信错误, 尝试重连: {e}")
+            self.connection_status = "连接断开"
+            if not self.use_bluetooth:
+                self._init_serial()
         except Exception as e:
             print(f"Data receive error: {e}")
             traceback.print_exc()
 
     def _process_buffer(self):
-        while len(self.buffer) > 0:
-            before_len = len(self.buffer)
-            index = 0
-            processed = False
+        while len(self.buffer) >= 4:
+            # 快速路径：检查缓冲区开头是否匹配
+            if is_car_reached(self.buffer[:4]):
+                gMODEL.isCarReached.set(1)
+                del self.buffer[:4]
+                continue
 
-            while index <= len(self.buffer):
-                processed = False
+            if is_rotate_reached(self.buffer[:4]):
+                gMODEL.isRotateReached.set(1)
+                del self.buffer[:4]
+                continue
 
-                if index + len(CAR_REACHED) <= len(self.buffer):
-                    if is_car_reached(self.buffer[index:index+len(CAR_REACHED)]):
-                        gMODEL.isCarReached.set(1)
-                        index += len(CAR_REACHED)
-                        processed = True
-
-                if not processed and index + len(ROTATE_REACHED) <= len(self.buffer):
-                    if is_rotate_reached(self.buffer[index:index+len(ROTATE_REACHED)]):
-                        gMODEL.isRotateReached.set(1)
-                        index += len(ROTATE_REACHED)
-                        processed = True
-
-                if not processed:
-                    if index >= len(self.buffer):
-                        break
-                    index += 1
-
-            self.buffer = self.buffer[index:]
-            if len(self.buffer) == before_len:
-                break
+            # 未匹配，丢弃一个字节后继续
+            del self.buffer[0]
 
     def Servo_Move(self, addr, angle):
         cmd = pack_servo(addr, angle)
@@ -313,6 +301,9 @@ class STM32Controller:
         self._write(cmd)
 
     def reconnect(self):
+        """手动重连"""
+        self.connection_status = "重连中..."
+        print("手动触发重连...")
         if self.use_bluetooth and self.bluetooth_client:
             self.bluetooth_client.disconnect()
             time.sleep(1)
@@ -324,6 +315,41 @@ class STM32Controller:
                 except:
                     pass
             self._init_serial()
+
+    def check_health(self, timeout_threshold: float = 5.0):
+        """检查通信健康状态，超时自动重连"""
+        if not self.is_connected():
+            return
+        if time.time() - self.last_receive_time > timeout_threshold:
+            print(f"STM32 通信超时 ({timeout_threshold}s)，尝试重连...")
+            self.connection_status = "通信超时"
+            self.reconnect()
+
+    def hardware_reset_stm32(self, gpio_pin: int = 18, reset_duration: float = 0.1):
+        """通过 Jetson Nano GPIO 硬件复位 STM32"""
+        try:
+            import RPi.GPIO as GPIO
+        except ImportError:
+            try:
+                import Jetson.GPIO as GPIO
+            except ImportError:
+                print("GPIO 库不可用，无法硬件复位 STM32")
+                return False
+
+        try:
+            GPIO.setmode(GPIO.BOARD)
+            GPIO.setup(gpio_pin, GPIO.OUT, initial=GPIO.HIGH)
+            GPIO.output(gpio_pin, GPIO.LOW)
+            time.sleep(reset_duration)
+            GPIO.output(gpio_pin, GPIO.HIGH)
+            print(f"STM32 已通过 GPIO{gpio_pin} 硬件复位")
+            self.connection_status = "STM32 已复位"
+            time.sleep(0.5)
+            self._init_serial()
+            return True
+        except Exception as e:
+            print(f"GPIO 操作失败: {e}")
+            return False
 
 
 if __name__ == "__main__":

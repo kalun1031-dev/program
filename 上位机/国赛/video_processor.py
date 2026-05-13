@@ -164,15 +164,12 @@ class VideoProcessor:
 
     def run(self):
         """线程主函数"""
-        cap = None
-        cap_scan = None
         consecutive_errors = 0
         max_consecutive_errors = 10
         camera_reconnect_delay = 2.0
-        last_reconnect_attempt = 0
 
         try:
-            if not self._open_cameras(cap, cap_scan):
+            if not self._open_cameras():
                 return
             cap = self._cap
             cap_scan = self._cap_scan
@@ -302,8 +299,8 @@ class VideoProcessor:
                     pass
             print("视频处理线程已退出")
 
-    def _open_cameras(self, cap, cap_scan):
-        """打开摄像头"""
+    def _open_cameras(self):
+        """打开USB摄像头"""
         cap = cv2.VideoCapture(self.camera_index)
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
@@ -313,6 +310,7 @@ class VideoProcessor:
             return False
         print(f"检测用摄像头已启动 (索引 {self.camera_index})")
 
+        cap_scan = None
         if self.QR_Camera_En:
             cap_scan = cv2.VideoCapture(self.qr_camera_index)
             cap_scan.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
@@ -320,6 +318,7 @@ class VideoProcessor:
 
             if not cap_scan.isOpened():
                 print(f"无法打开扫码用摄像头 (索引 {self.qr_camera_index})")
+                cap.release()
                 return False
             print(f"扫码用摄像头已启动 (索引 {self.qr_camera_index})")
             gMODEL.QRdata.set("准备出发")
